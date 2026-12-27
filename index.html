@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Internet Bank</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+  :root {
+    --bg: #f2f4f7;
+    --card: #ffffff;
+    --text: #1a1a2e;
+    --muted: #6b7280;
+    --accent: #0a3d62;
+    --line: #e5e7eb;
+    --error: #b91c1c;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1115;
+      --card: #1b1e26;
+      --text: #f1f1f4;
+      --muted: #9aa0ac;
+      --accent: #4a9eff;
+      --line: #2a2e38;
+      --error: #f87171;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    display: flex;
+    justify-content: center;
+    min-height: 100vh;
+  }
+  .app { width: 100%; max-width: 480px; padding: 28px 20px 40px; }
+  h1 { font-size: 22px; font-weight: 700; text-align: center; margin: 0 0 6px; }
+  .subtitle { text-align: center; color: var(--muted); font-size: 12.5px; margin-bottom: 24px; }
+  .card {
+    background: var(--card); border-radius: 16px; padding: 18px 20px;
+    margin-bottom: 14px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+  }
+  .label { font-size: 13px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+  .value { font-size: 28px; font-weight: 800; margin-top: 4px; }
+  .bank .value { color: var(--accent); }
+  .controls { margin-top: 28px; }
+  .deposit-row { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+  input[type="range"] { width: 100%; accent-color: var(--accent); }
+  button {
+    width: 100%; margin-top: 18px; padding: 15px; border: none; border-radius: 12px;
+    background: var(--accent); color: white; font-size: 16px; font-weight: 700; letter-spacing: 0.03em;
+  }
+  button:disabled { opacity: 0.4; }
+  .reset { background: transparent; color: var(--muted); font-weight: 600; font-size: 13px; margin-top: 10px; padding: 8px; }
+  .history { margin-top: 30px; }
+  .history h2 { font-size: 14px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 10px; }
+  .tx { display: flex; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+  .tx:last-child { border-bottom: none; }
+  .tx-amount { font-weight: 700; color: var(--accent); }
+  .tx-time { color: var(--muted); font-size: 12px; }
+  .empty-history { color: var(--muted); font-size: 13px; padding: 10px 0; }
+  .error-banner {
+    background: var(--error); color: white; padding: 10px 14px; border-radius: 10px;
+    font-size: 13px; margin-bottom: 14px; display: none;
+  }
+  .note { margin-top: 22px; font-size: 12.5px; color: var(--muted); text-align: center; line-height: 1.5; }
+</style>
+</head>
+<body>
+<div class="app">
+  <h1>Internet Bank</h1>
+  <div class="subtitle">Live server balance</div>
+
+  <div class="error-banner" id="errorBanner"></div>
+
+  <div class="card">
+    <div class="label">Normal Internet Data</div>
+    <div class="value" id="normalValue">Loading…</div>
+  </div>
+
+  <div class="card bank">
+    <div class="label">Internet Bank Balance</div>
+    <div class="value" id="bankValue">Loading…</div>
+  </div>
+
+  <div class="controls">
+    <div class="deposit-row">
+      <span>Deposit amount</span>
+      <strong id="depositLabel">—</strong>
+    </div>
+    <input type="range" id="slider" min="0" max="5000" step="100" value="1000" disabled>
+    <button id="bankBtn" disabled>BANK DATA</button>
+    <button id="resetBtn" class="reset">Reset demo</button>
+  </div>
+
+  <div class="history">
+    <h2>Transaction History</h2>
+    <div id="historyList"></div>
+  </div>
+
+  <div class="note">
+    This balance lives on a real server and database — any device that opens
+    this page sees the same account. Still just one shared demo account
+    (no login yet); per-user accounts are the next phase.
+  </div>
+</div>
+
+<script>
+  const normalValue = document.getElementById('normalValue');
+  const bankValue = document.getElementById('bankValue');
+  const slider = document.getElementById('slider');
+  const depositLabel = document.getElementById('depositLabel');
+  const bankBtn = document.getElementById('bankBtn');
+  const resetBtn = document.getElementById('resetBtn');
+  const historyList = document.getElementById('historyList');
+  const errorBanner = document.getElementById('errorBanner');
+
+  let normalMb = 0;
+
+  function formatMb(mb) {
+    return mb >= 1000 ? (mb / 1000).toFixed(2) + ' GB' : mb + ' MB';
+  }
+
+  function formatTime(iso) {
+    const d = new Date(iso);
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) +
+      ' · ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  }
+
+  function showError(msg) {
+    errorBanner.textContent = msg;
+    errorBanner.style.display = 'block';
+  }
+
+  function clearError() {
+    errorBanner.style.display = 'none';
+  }
+
+  function renderHistory(history) {
+    if (!history.length) {
+      historyList.innerHTML = '<div class="empty-history">No deposits yet.</div>';
+      return;
+    }
+    historyList.innerHTML = history.slice().reverse().map(tx => `
+      <div class="tx">
+        <div>
+          <div>Banked data</div>
+          <div class="tx-time">${formatTime(tx.time)}</div>
+        </div>
+        <div class="tx-amount">+${formatMb(tx.amountMb)}</div>
+      </div>
+    `).join('');
+  }
+
+  async function loadWallet() {
+    try {
+      const res = await fetch('/api/wallet');
+      if (!res.ok) throw new Error('Server error');
+      const data = await res.json();
+      normalMb = data.normalMb;
+      normalValue.textContent = formatMb(data.normalMb);
+      bankValue.textContent = formatMb(data.bankMb);
+      slider.max = Math.max(normalMb, 100);
+      slider.disabled = normalMb <= 0;
+      if (Number(slider.value) > normalMb) slider.value = normalMb;
+      depositLabel.textContent = formatMb(Number(slider.value));
+      bankBtn.disabled = normalMb <= 0 || Number(slider.value) <= 0;
+      renderHistory(data.history);
+      clearError();
+    } catch (err) {
+      showError('Could not reach the server. Check your connection and reload.');
+    }
+  }
+
+  slider.addEventListener('input', () => {
+    depositLabel.textContent = formatMb(Number(slider.value));
+    bankBtn.disabled = Number(slider.value) <= 0 || normalMb <= 0;
+  });
+
+  bankBtn.addEventListener('click', async () => {
+    const amountMb = Number(slider.value);
+    bankBtn.disabled = true;
+    try {
+      const res = await fetch('/api/deposit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ amountMb })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Deposit failed');
+      await loadWallet();
+    } catch (err) {
+      showError(err.message);
+      bankBtn.disabled = false;
+    }
+  });
+
+  resetBtn.addEventListener('click', async () => {
+    try {
+      await fetch('/api/reset', { method: 'POST' });
+      await loadWallet();
+    } catch (err) {
+      showError('Reset failed.');
+    }
+  });
+
+  loadWallet();
+</script>
+</body>
+</html>
